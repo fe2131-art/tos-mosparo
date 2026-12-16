@@ -184,6 +184,11 @@ services:
       - -c
       - |
         set -e
+        # Fresh files created by the app (notably data.sqlite, created by
+        # the setup wizard's migrations) must be mode 600: the wrapper
+        # chmods env.mosparo.php and an existing data.sqlite at startup,
+        # but a file created mid-run would otherwise get the default 640.
+        umask 077
         mkdir -p /mosparo-data/var/log /mosparo-data/var/data /mosparo-data/resources /mosparo-data/sessions /mosparo-data/php-fpm/php-fpm.d /mosparo-data/nginx/http.d
         if [ ! -f /mosparo-data/env.mosparo.php ]; then
           printf '<?php return [];\n' > /mosparo-data/env.mosparo.php
