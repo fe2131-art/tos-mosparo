@@ -204,15 +204,16 @@ services:
         if [ ! -f /mosparo-data/nginx/nginx.conf ]; then
           cp /etc/nginx/nginx.conf /mosparo-data/nginx/nginx.conf
           sed -i '/^user www-data;/d' /mosparo-data/nginx/nginx.conf
-          sed -i 's#^error_log .*#error_log /dev/stdout warn;#' /mosparo-data/nginx/nginx.conf
+          sed -i 's#^error_log .*#error_log /mosparo-data/var/log/nginx-error.log warn;#' /mosparo-data/nginx/nginx.conf
           sed -i 's#^ *include /etc/nginx/conf.d/\*.conf;#pid /tmp/nginx.pid;#' /mosparo-data/nginx/nginx.conf
           sed -i 's#^[[:space:]]*include /etc/nginx/http.d/\*.conf;#    include /mosparo-data/nginx/http.d/*.conf;#' /mosparo-data/nginx/nginx.conf
-          sed -i 's#access_log /var/log/nginx/access.log main;#access_log /dev/stdout main;#' /mosparo-data/nginx/nginx.conf
+          sed -i 's#access_log /var/log/nginx/access.log main;#access_log /mosparo-data/var/log/nginx-access.log main;#' /mosparo-data/nginx/nginx.conf
           sed -i 's#client_body_temp_path .*#client_body_temp_path /tmp/client_body;#' /mosparo-data/nginx/nginx.conf
           sed -i 's#proxy_temp_path .*#proxy_temp_path /tmp/proxy;#' /mosparo-data/nginx/nginx.conf
           sed -i 's#fastcgi_temp_path .*#fastcgi_temp_path /tmp/fastcgi;#' /mosparo-data/nginx/nginx.conf
           sed -i 's#uwsgi_temp_path .*#uwsgi_temp_path /tmp/uwsgi;#' /mosparo-data/nginx/nginx.conf
           sed -i 's#scgi_temp_path .*#scgi_temp_path /tmp/scgi;#' /mosparo-data/nginx/nginx.conf
+          cp /etc/nginx/fastcgi_params /mosparo-data/nginx/fastcgi_params
           cp /etc/nginx/http.d/default.conf /mosparo-data/nginx/http.d/default.conf
           sed -i 's#/var/log/nginx/#/mosparo-data/var/log/#g' /mosparo-data/nginx/http.d/default.conf
         fi
@@ -237,7 +238,7 @@ services:
           done
         ) &
         php-fpm -D -y /mosparo-data/php-fpm/php-fpm.conf
-        exec nginx -c /mosparo-data/nginx/nginx.conf -e /dev/stdout -g 'daemon off;'
+        exec nginx -c /mosparo-data/nginx/nginx.conf -g 'daemon off;'
     # Healthcheck: the image ships
     # /usr/bin/mosparo-health-check,
     # which curls the local
