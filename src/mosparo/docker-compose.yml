@@ -238,7 +238,7 @@ services:
           done
         ) &
         php-fpm -D -y /mosparo-data/php-fpm/php-fpm.conf
-        exec nginx -c /mosparo-data/nginx/nginx.conf -g 'daemon off;'
+        exec nginx -c /mosparo-data/nginx/nginx.conf -e /mosparo-data/var/log/nginx-error.log -g 'daemon off;'
     # Healthcheck: the image ships
     # /usr/bin/mosparo-health-check,
     # which curls the local
