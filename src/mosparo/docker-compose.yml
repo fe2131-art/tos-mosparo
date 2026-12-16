@@ -40,7 +40,7 @@ services:
     image: mosparo/mosparo:v1.5.16-alpine
     container_name: __APP_ID__
     restart: unless-stopped
-    # One mount: the app data folder
+    # Three mounts: the app data folder
     # is /mosparo-data in the
     # container. It holds
     # env.mosparo.php (database
@@ -52,12 +52,22 @@ services:
     # projects, project keys, rules
     # and submissions), resources/,
     # var/cache, var/log and
-    # sessions. Privacy: deleting the
+    # sessions, plus the generated
+    # php-fpm and nginx configurations
+    # and the last-run dates of the
+    # scheduled jobs. /mosparo/var and
+    # /mosparo/public/resources are
+    # the same data/var and
+    # data/resources folders, mounted
+    # where the application expects
+    # them. Privacy: deleting the
     # app data folder deletes the
     # configuration, database,
     # submissions and logs together.
     volumes:
       - /Volume1/DockerAppData/__APP_ID__/data:/mosparo-data
+      - /Volume1/DockerAppData/__APP_ID__/data/var:/mosparo/var
+      - /Volume1/DockerAppData/__APP_ID__/data/resources:/mosparo/public/resources
     # Web UI and form API:
     # <NAS>:18631/ (80 inside the
     # container). No other port is
@@ -125,57 +135,109 @@ services:
     # only if you enter a MaxMind
     # account ID and licence key,
     # and mail is sent only if you
-    # configure a mailer. Form data
+    # configure a mailer. The setup
+    # wizard writes its configuration
+    # to env.mosparo.php in the app
+    # data folder, which the app reads
+    # through MOSPARO_CONFIG_FILE_PATH,
+    # so no symlink into the application
+    # folder is needed. Form data
     # that an integrated website
     # submits for checking is stored
     # in the app data folder only
     # and cleaned up by the daily
-    # in-container cron job
+    # background job in the wrapper (01:15)
     # (submissions are kept 14 days
     # by default).
     environment:
       - TZ=${TZ:-Asia/Shanghai}
+      - MOSPARO_CONFIG_FILE_PATH=/mosparo-data/env.mosparo.php
       - MOSPARO_ENABLE_WEBSERVER=1
-      - MOSPARO_ENABLE_CRON=1
+      - MOSPARO_ENABLE_CRON=0
       - MOSPARO_UPDATES_ENABLED=0
       - MOSPARO_AUTOMATIC_UPDATE_CHECK_ENABLED=0
-    # user: "0:0" is DELIBERATE: the
-    # upstream start script fixes
-    # ownership of the app data
-    # folder, and the nginx and
-    # php-fpm master processes and
-    # the cron daemon run as root,
-    # while the nginx and php-fpm
-    # workers that serve requests
-    # and the cron jobs run as the
-    # unprivileged www-data user
-    # (uid 33). The wrapper only
-    # prepares the log folder,
-    # restricts the configuration
-    # file and SQLite database to
-    # mode 600, points the php-fpm
-    # log into the app data folder
-    # (the image default
-    # /proc/self/fd/2 is not present
-    # in every container runtime)
-    # and binds php-fpm to localhost,
-    # then execs the upstream start
-    # script unchanged.
-    user: "0:0"
+    # user: "33:33" is DELIBERATE: the
+    # wrapper ports the upstream
+    # unprivileged startup script, so
+    # nginx and php-fpm start directly
+    # as the unprivileged www-data user
+    # (uid 33) and the three scheduled
+    # jobs run from a background loop
+    # in the wrapper instead of the
+    # root cron daemon. The upstream
+    # start script is bypassed. The
+    # wrapper prepares the app data
+    # folder, restricts the
+    # configuration file and SQLite
+    # database to mode 600, generates
+    # the php-fpm and nginx
+    # configurations in the app data
+    # folder, points the php-fpm log
+    # into the app data folder (the
+    # image default /proc/self/fd/2 is
+    # not present in every container
+    # runtime) and binds php-fpm to
+    # localhost.
+    user: "33:33"
     entrypoint:
       - /bin/sh
       - -c
       - |
         set -e
-        mkdir -p /mosparo-data/var/log
+        mkdir -p /mosparo-data/var/log /mosparo-data/var/data /mosparo-data/resources /mosparo-data/sessions /mosparo-data/php-fpm/php-fpm.d /mosparo-data/nginx/http.d
+        if [ ! -f /mosparo-data/env.mosparo.php ]; then
+          printf '<?php return [];\n' > /mosparo-data/env.mosparo.php
+        fi
         if [ -f /mosparo-data/env.mosparo.php ]; then
-          chmod 600 /mosparo-data/env.mosparo.php || true
+          chmod 600 /mosparo-data/env.mosparo.php 2>/dev/null || true
         fi
         if [ -f /mosparo-data/var/data/data.sqlite ]; then
-          chmod 600 /mosparo-data/var/data/data.sqlite || true
+          chmod 600 /mosparo-data/var/data/data.sqlite 2>/dev/null || true
         fi
-        sed -i 's#/proc/self/fd/2#/mosparo-data/var/log/php-fpm.log#g; s#^listen = 9000#listen = 127.0.0.1:9000#' /usr/local/etc/php-fpm.d/docker.conf
-        exec /usr/bin/run
+        rm -rf /mosparo/var/cache/prod
+        if [ ! -f /mosparo-data/php-fpm/php-fpm.conf ]; then
+          cp /usr/local/etc/php-fpm.conf /mosparo-data/php-fpm/php-fpm.conf
+          cp /usr/local/etc/php-fpm.d/*.conf /mosparo-data/php-fpm/php-fpm.d/
+          sed -i 's#^include=.*#include=/mosparo-data/php-fpm/php-fpm.d/*.conf#' /mosparo-data/php-fpm/php-fpm.conf
+          sed -i 's#/proc/self/fd/2#/mosparo-data/var/log/php-fpm.log#g; s#^listen = 9000#listen = 127.0.0.1:9000#' /mosparo-data/php-fpm/php-fpm.d/docker.conf
+        fi
+        if [ ! -f /mosparo-data/nginx/nginx.conf ]; then
+          cp /etc/nginx/nginx.conf /mosparo-data/nginx/nginx.conf
+          sed -i '/^user www-data;/d' /mosparo-data/nginx/nginx.conf
+          sed -i 's#^error_log .*#error_log /dev/stdout warn;#' /mosparo-data/nginx/nginx.conf
+          sed -i 's#^ *include /etc/nginx/conf.d/\*.conf;#pid /tmp/nginx.pid;#' /mosparo-data/nginx/nginx.conf
+          sed -i 's#^[[:space:]]*include /etc/nginx/http.d/\*.conf;#    include /mosparo-data/nginx/http.d/*.conf;#' /mosparo-data/nginx/nginx.conf
+          sed -i 's#access_log /var/log/nginx/access.log main;#access_log /dev/stdout main;#' /mosparo-data/nginx/nginx.conf
+          sed -i 's#client_body_temp_path .*#client_body_temp_path /tmp/client_body;#' /mosparo-data/nginx/nginx.conf
+          sed -i 's#proxy_temp_path .*#proxy_temp_path /tmp/proxy;#' /mosparo-data/nginx/nginx.conf
+          sed -i 's#fastcgi_temp_path .*#fastcgi_temp_path /tmp/fastcgi;#' /mosparo-data/nginx/nginx.conf
+          sed -i 's#uwsgi_temp_path .*#uwsgi_temp_path /tmp/uwsgi;#' /mosparo-data/nginx/nginx.conf
+          sed -i 's#scgi_temp_path .*#scgi_temp_path /tmp/scgi;#' /mosparo-data/nginx/nginx.conf
+          cp /etc/nginx/http.d/default.conf /mosparo-data/nginx/http.d/default.conf
+          sed -i 's#/var/log/nginx/#/mosparo-data/var/log/#g' /mosparo-data/nginx/http.d/default.conf
+        fi
+        (
+          while true; do
+            now_hm="$$(date +%H:%M)"
+            today="$$(date +%Y-%m-%d)"
+            dow="$$(date +%u)"
+            if [ "$$now_hm" = "01:15" ] && [ "$$(cat /mosparo-data/.cron-cleanup-last 2>/dev/null)" != "$$today" ]; then
+              /usr/local/bin/php /mosparo/bin/console mosparo:cleanup-database > /dev/null 2>&1 || true
+              echo "$$today" > /mosparo-data/.cron-cleanup-last
+            fi
+            if [ "$$now_hm" = "03:15" ] && [ "$$(cat /mosparo-data/.cron-rule-last 2>/dev/null)" != "$$today" ]; then
+              /usr/local/bin/php /mosparo/bin/console mosparo:rule-package:refresh > /dev/null 2>&1 || true
+              echo "$$today" > /mosparo-data/.cron-rule-last
+            fi
+            if [ "$$now_hm" = "04:15" ] && [ "$$dow" = "5" ] && [ "$$(cat /mosparo-data/.cron-geoip-last 2>/dev/null)" != "$$today" ]; then
+              /usr/local/bin/php /mosparo/bin/console mosparo:geoip2:download-database > /dev/null 2>&1 || true
+              echo "$$today" > /mosparo-data/.cron-geoip-last
+            fi
+            sleep 60
+          done
+        ) &
+        php-fpm -D -y /mosparo-data/php-fpm/php-fpm.conf
+        exec nginx -c /mosparo-data/nginx/nginx.conf -e /dev/stdout -g 'daemon off;'
     # Healthcheck: the image ships
     # /usr/bin/mosparo-health-check,
     # which curls the local
